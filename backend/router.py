@@ -6,18 +6,18 @@ from dotenv import load_dotenv
 load_dotenv()
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
+# Prioritize low-latency Flash-Lite models for real-time gateway responses
 FALLBACK_MODELS = [
-    "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
+    "gemini-3.6-flash",
 ]
 
-# Standard input/output pricing in USD per 1M tokens (as of Dec 2026;
-# note: gemini-3.6-flash shifts to $1.50/$7.50 starting Jan 1, 2027)
+# Standard input/output pricing in USD per 1M tokens (as of Dec 2026)
 MODEL_PRICING_PER_1M = {
-    "gemini-3.6-flash": {"input": 0.75, "output": 3.75},
     "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
     "gemini-3.1-flash-lite": {"input": 0.25, "output": 1.50},
+    "gemini-3.6-flash": {"input": 0.75, "output": 3.75},
 }
 
 
