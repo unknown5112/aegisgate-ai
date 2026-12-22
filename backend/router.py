@@ -7,14 +7,15 @@ load_dotenv()
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 FALLBACK_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
 ]
 
 
 def route_to_llm(prompt: str) -> dict:
-    """Route the sanitized prompt across fallback models and measure latency."""
-    last_error = None
+    """Route the sanitized prompt across active fallback models and measure latency."""
+    errors = []
 
     for model_name in FALLBACK_MODELS:
         start_time = time.perf_counter()
@@ -31,7 +32,7 @@ def route_to_llm(prompt: str) -> dict:
                 "failover_triggered": model_name != FALLBACK_MODELS[0],
             }
         except Exception as e:
-            last_error = str(e)
+            errors.append(f"{model_name}: {e}")
             continue
 
-    raise RuntimeError(f"All models failed. Last error: {last_error}")
+    raise RuntimeError("All models failed. Errors: " + " | ".join(errors))
