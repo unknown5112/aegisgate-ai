@@ -10,6 +10,7 @@ from .cache import (
     DEFAULT_SIMILARITY_THRESHOLD,
     generate_embedding,
     get_gateway_stats,
+    get_recent_logs,
     get_supabase_client,
     increment_cache_hit,
     log_gateway_event,
@@ -35,6 +36,23 @@ class GatewayRequest(BaseModel):
     similarity_threshold: float = DEFAULT_SIMILARITY_THRESHOLD
 
 
+@app.get("/")
+def root():
+    """Return gateway metadata and available endpoints."""
+    return {
+        "service": "AegisGate - Enterprise AI Gateway",
+        "version": "2.1",
+        "status": "online",
+        "endpoints": {
+            "health": "/health",
+            "chat": "/v1/chat",
+            "stats": "/v1/stats",
+            "logs": "/v1/logs",
+            "docs": "/docs",
+        },
+    }
+
+
 @app.get("/health")
 def health_check():
     """Verify gateway and database connectivity."""
@@ -49,6 +67,15 @@ def health_check():
 def gateway_stats(app_id: Optional[str] = Query(default=None)):
     """Return aggregated observability, security, and cache-savings metrics."""
     return get_gateway_stats(app_id=app_id)
+
+
+@app.get("/v1/logs")
+def gateway_logs(
+    limit: int = Query(default=20, ge=1, le=100),
+    app_id: Optional[str] = Query(default=None),
+):
+    """Return recent telemetry and security audit logs."""
+    return {"logs": get_recent_logs(limit=limit, app_id=app_id)}
 
 
 @app.post("/v1/chat")

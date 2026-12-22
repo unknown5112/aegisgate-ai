@@ -5,11 +5,11 @@ from google.genai import types
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
-load_dotenv(override=True)
+load_dotenv()
 
 EMBEDDING_MODEL = "gemini-embedding-2"
 EMBEDDING_DIMENSIONS = 768
-DEFAULT_SIMILARITY_THRESHOLD = float(os.getenv("CACHE_SIMILARITY_THRESHOLD", "0.85"))
+DEFAULT_SIMILARITY_THRESHOLD = float(os.getenv("CACHE_SIMILARITY_THRESHOLD", "0.90"))
 
 _genai_client: Optional[genai.Client] = None
 _supabase_client: Optional[Client] = None
@@ -145,43 +145,68 @@ def get_gateway_stats(app_id: Optional[str] = None) -> Dict[str, Any]:
             query = query.eq("app_id", app_id)
 
         rows = query.execute().data or []
+        total = len(rows)
+        cache_hits = sum(1 for r in rows if r.get("cache_hit"))
+        allowed_llm = sum(1 for r in rows if r.get("status") == "ALLOWED")
+        blocked = sum(1 for r in rows if r.get("status") == "BLOCKED")
+        errors = sum(1 for r in rows if r.get("status") == "ERROR")
+        pii_events = sum(1 for r in rows if r.get("pii_redacted"))
+
+        eligible_requests = cache_hits + allowed_llm
+        hit_rate = round((cache_hits / eligible_requests) * 100, 2) if eligible_requests else 0.0
+
+        avg_latency = (
+            round(sum(float(r.get("latency_ms") or 0) for r in rows) / total, 2) if total else 0.0
+        )
+        cache_latencies = [float(r.get("latency_ms") or 0) for r in rows if r.get("cache_hit")]
+        llm_latencies = [float(r.get("latency_ms") or 0) for r in rows if r.get("status") == "ALLOWED"]
+
+        return {
+            "connected": True,
+            "total_requests": total,
+            "llm_requests": allowed_llm,
+            "cache_hits": cache_hits,
+            "cache_hit_rate_pct": hit_rate,
+            "blocked_attacks": blocked,
+            "errors": errors,
+            "pii_redaction_events": pii_events,
+            "avg_latency_ms": avg_latency,
+            "avg_cache_latency_ms": round(sum(cache_latencies) / len(cache_latencies), 2)
+            if cache_latencies
+            else 0.0,
+            "avg_llm_latency_ms": round(sum(llm_latencies) / len(llm_latencies), 2)
+            if llm_latencies
+            else 0.0,
+            "total_cost_usd": round(sum(float(r.get("estimated_cost_usd") or 0) for r in rows), 8),
+            "total_cost_saved_usd": round(
+                sum(float(r.get("estimated_cost_saved_usd") or 0) for r in rows), 8
+            ),
+        }
     except Exception as e:
         return {"connected": False, "error": str(e)}
 
-    total = len(rows)
-    cache_hits = sum(1 for r in rows if r.get("cache_hit"))
-    allowed_llm = sum(1 for r in rows if r.get("status") == "ALLOWED")
-    blocked = sum(1 for r in rows if r.get("status") == "BLOCKED")
-    errors = sum(1 for r in rows if r.get("status") == "ERROR")
-    pii_events = sum(1 for r in rows if r.get("pii_redacted"))
 
-    eligible_requests = cache_hits + allowed_llm
-    hit_rate = round((cache_hits / eligible_requests) * 100, 2) if eligible_requests else 0.0
+def get_recent_logs(limit: int = 20, app_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Fetch the most recent telemetry and security audit logs."""
+    sb = get_supabase_client()
+    if sb is None:
+        return []
 
-    avg_latency = (
-        round(sum(float(r.get("latency_ms") or 0) for r in rows) / total, 2) if total else 0.0
-    )
-    cache_latencies = [float(r.get("latency_ms") or 0) for r in rows if r.get("cache_hit")]
-    llm_latencies = [float(r.get("latency_ms") or 0) for r in rows if r.get("status") == "ALLOWED"]
+    try:
+        query = (
+            sb.table("gateway_logs")
+            .select(
+                "id, created_at, app_id, status, pii_redacted, sanitized_prompt, "
+                "model_used, latency_ms, estimated_cost_usd, estimated_cost_saved_usd, "
+                "cache_hit, similarity_score, failover_triggered, reason"
+            )
+            .order("created_at", desc=True)
+            .limit(min(max(limit, 1), 100))
+        )
+        if app_id:
+            query = query.eq("app_id", app_id)
 
-    return {
-        "connected": True,
-        "total_requests": total,
-        "llm_requests": allowed_llm,
-        "cache_hits": cache_hits,
-        "cache_hit_rate_pct": hit_rate,
-        "blocked_attacks": blocked,
-        "errors": errors,
-        "pii_redaction_events": pii_events,
-        "avg_latency_ms": avg_latency,
-        "avg_cache_latency_ms": round(sum(cache_latencies) / len(cache_latencies), 2)
-        if cache_latencies
-        else 0.0,
-        "avg_llm_latency_ms": round(sum(llm_latencies) / len(llm_latencies), 2)
-        if llm_latencies
-        else 0.0,
-        "total_cost_usd": round(sum(float(r.get("estimated_cost_usd") or 0) for r in rows), 8),
-        "total_cost_saved_usd": round(
-            sum(float(r.get("estimated_cost_saved_usd") or 0) for r in rows), 8
-        ),
-    }
+        return query.execute().data or []
+    except Exception as e:
+        print(f"[AegisGate Telemetry] Log fetch failed: {e}")
+        return []
